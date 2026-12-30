@@ -371,7 +371,7 @@ void CvCityConnections::UpdateRouteInfo(void)
 			{
 				data.eRoute = NO_ROUTE;
 				data.ePath = PT_CITY_CONNECTION_WATER;
-				ReachablePlots waterPlots = GC.GetStepFinder().GetPlotsInReach(pStartCity->plot(), data);
+				ReachablePlots waterPlots = GC.GetStepFinder().GetPlotsInReach(pStartCity->plot(), data, false /*bCreateIndex*/);
 
 				// The finder admits the origin unconditionally. If it cannot be entered
 				// from a neighbor, it can join otherwise disconnected bodies of water.

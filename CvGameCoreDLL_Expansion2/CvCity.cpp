@@ -13328,6 +13328,9 @@ void CvCity::processBuilding(BuildingTypes eBuilding, int iChange, bool bFirst, 
 	if (pBuildingInfo == NULL)
 		return;
 
+	// Only Great Works in existing buildings have yields
+	ResetGreatWorkYieldCache();
+
 	BuildingClassTypes eBuildingClass = pBuildingInfo->GetBuildingClassType();
 	CvBuildingClassInfo* pkBuildingClassInfo = GC.getBuildingClassInfo(eBuildingClass);
 
@@ -14530,7 +14533,7 @@ void CvCity::processBuilding(BuildingTypes eBuilding, int iChange, bool bFirst, 
 				int iGlobalConversionYield = pBuildingInfo->GetYieldFromYieldGlobal(eYield, eYield2);
 				if (iGlobalConversionYield > 0)
 				{
-					GET_PLAYER(getOwner()).changeYieldFromYieldGlobal(eYield, eYield2, iGlobalConversionYield);
+					GET_PLAYER(getOwner()).changeYieldFromYieldGlobal(eYield, eYield2, iGlobalConversionYield * iChange);
 					int iLoop = 0;
 					for (CvCity* pLoopCity = GET_PLAYER(getOwner()).firstCity(&iLoop); pLoopCity != NULL; pLoopCity = GET_PLAYER(getOwner()).nextCity(&iLoop))
 					{
@@ -14777,12 +14780,12 @@ void CvCity::processBuilding(BuildingTypes eBuilding, int iChange, bool bFirst, 
 					fraction fYieldChange = pBuildingInfo->GetYieldPerXImprovementLocal(eImprovement, eYield);
 					if (fYieldChange != 0)
 					{
-						ChangeYieldPerXImprovementLocal(eImprovement, eYield, fYieldChange);
+						ChangeYieldPerXImprovementLocal(eImprovement, eYield, fYieldChange * iChange);
 					}
 					fYieldChange = pBuildingInfo->GetYieldPerXImprovementGlobal(eImprovement, eYield);
 					if (fYieldChange != 0)
 					{
-						ChangeYieldPerXImprovementGlobal(eImprovement, eYield, fYieldChange);
+						ChangeYieldPerXImprovementGlobal(eImprovement, eYield, fYieldChange * iChange);
 					}
 				}
 			}
@@ -15020,6 +15023,9 @@ void CvCity::UpdateReligiousYieldFromSpecialist(bool bFirstOneAdded)
 /// Process the majority religion changing for a city
 void CvCity::UpdateReligion(ReligionTypes eNewMajority, bool bRecalcPlotYields)
 {
+	// Great Work yields depend on beliefs and population
+	ResetGreatWorkYieldCache();
+
 	updateYield(bRecalcPlotYields);
 
 	// Reset city level yields
@@ -30876,10 +30882,10 @@ bool CvCity::IsCanPurchase(const std::vector<int>& vPreExistingBuildings, bool b
 				CvUnitEntry* pkUnitInfo = GC.getUnitInfo(eUnitType);
 				if (pkUnitInfo->GetCombat() <= 0 && pkUnitInfo->GetRangedCombat() <= 0)
 				{
-					if (GetUnitPurchaseCooldown(true) - GetUnitPurchaseCooldownMod(true) > 0)
+					if (GetUnitPurchaseCooldown(true) > 0)
 						return false;
 				}
-				else if (GetUnitPurchaseCooldown() - GetUnitPurchaseCooldownMod(false) > 0)
+				else if (GetUnitPurchaseCooldown() > 0)
 				{
 					return false;
 				}

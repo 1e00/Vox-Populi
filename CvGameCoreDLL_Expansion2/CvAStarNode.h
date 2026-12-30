@@ -35,6 +35,18 @@ enum CvAStarNodeAddOp
 class CvUnit;
 class CvPlot;
 
+// An enemy combat unit that a tactical plan has moved to a plot it does not hold on the live map
+struct SPlannedEnemy
+{
+	SPlannedEnemy() : iPlotIndex(-1), pUnit(0) {}
+	SPlannedEnemy(int iPlot, const CvUnit* unit) : iPlotIndex(iPlot), pUnit(unit) {}
+	bool operator==(const SPlannedEnemy& rhs) const { return iPlotIndex == rhs.iPlotIndex && pUnit == rhs.pUnit; }
+
+	int iPlotIndex;
+	const CvUnit* pUnit;
+};
+typedef std::vector<SPlannedEnemy> PlannedEnemyContainer;
+
 enum PathType
 {
 	//------- unit pathing
@@ -198,6 +210,7 @@ struct SPathFinderUserData
 	int					iMinMovesLeft;
 	int					iStartMoves;
 	PlotIndexContainer	plotsToIgnoreForZOC;
+	PlannedEnemyContainer	plannedEnemies;		//enemies a tactical plan has moved, read with MOVEFLAG_SELECTIVE_ZOC
 };
 
 //-------------------------------------------------------------------------------------------------
@@ -270,9 +283,6 @@ struct SMovePlot
 	//this ignores the turns/moves so std::find with just a plot index should work
 	bool operator==(const SMovePlot& rhs) const { return iPlotIndex==rhs.iPlotIndex; }
 	bool operator<(const SMovePlot& rhs) const { return iPlotIndex<rhs.iPlotIndex; }
-
-	//for the step finder normally turns==steps, but sometimes we want effective path length from cost
-	int effectivePathLength(int iMovesPerTurn) const;
 };
 
 struct ReachablePlots_EqualRangeComparison

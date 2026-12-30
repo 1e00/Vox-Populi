@@ -85,10 +85,6 @@ void DumpNodeList(const std::vector<CvAStarNode*>& nodes)
 	}
 }
 
-int SMovePlot::effectivePathLength(int iMovesPerTurn) const
-{ 
-	return iNormalizedDistanceRaw / (SPath::getNormalizedDistanceBase() * max(1,iMovesPerTurn)); 
-}
 
 //	--------------------------------------------------------------------------------
 /// Constructor
@@ -872,64 +868,6 @@ SPath CvAStar::GetCurrentPath(TurnCountMode eMode) const
 	return ret;
 }
 
-//	--------------------------------------------------------------------------------
-/// check if a stored path is still viable
-bool CvAStar::VerifyPath(const SPath& path)
-{
-	bool bHadLock = gDLL->HasGameCoreLock();
-	if(!bHadLock)
-		gDLL->GetGameCoreLock();
-
-	//set the right config
-	if (!Configure(path.sConfig))
-	{
-		if(!bHadLock)
-			gDLL->ReleaseGameCoreLock();
-		return false;
-	}
-
-	//a single plot is always valid
-	if (path.vPlots.size()<2)
-	{
-		if(!bHadLock)
-			gDLL->ReleaseGameCoreLock();
-		return false;
-	}
-
-	m_sData = path.sConfig;
-	if (udInitializeFunc)
-		udInitializeFunc(m_sData,this);
-
-	bool bResult = true;
-	int iKnownCost = 0;
-	for (size_t i=1; i<path.vPlots.size(); i++)
-	{
-		CvAStarNode& current = m_ppaaNodes[ path.vPlots[i-1].x ][ path.vPlots[i-1].y ];
-		CvAStarNode& next = m_ppaaNodes[ path.vPlots[i].x ][ path.vPlots[i].y ];
-
-		if ( udFunc(udValid, &current, &next, m_sData) )
-		{
-			iKnownCost += udFunc(udCost, &current, &next, m_sData);
-			if (iKnownCost > path.iTotalCost)
-			{
-				bResult = false;
-				break;
-			}
-		}
-		else
-		{
-			bResult = false;
-			break;
-		}
-	}
-
-	if (udUninitializeFunc)
-		udUninitializeFunc(m_sData,this);
-
-	if(!bHadLock)
-		gDLL->ReleaseGameCoreLock();
-	return bResult;
-}
 
 //C-STYLE NON-MEMBER FUNCTIONS
 
@@ -992,7 +930,17 @@ void UnitPathUninitialize(const SPathFinderUserData&, CvAStar*)
 }
 
 //-------------------------------------------------------------------------------------
-// get all information which depends on a particular node. 
+// whether a tactical plan has moved an enemy combat unit onto this plot
+static bool PlannedEnemyOnPlot(const SPathFinderUserData& data, const CvPlot* pPlot)
+{
+	for (size_t i = 0; i < data.plannedEnemies.size(); ++i)
+		if (data.plannedEnemies[i].iPlotIndex == pPlot->GetPlotIndex())
+			return true;
+	return false;
+}
+
+//-------------------------------------------------------------------------------------
+// get all information which depends on a particular node.
 // this is versioned, so we don't need to recalculate during the same pathfinding operation
 void UpdateNodeCacheData(const CvAStarNode* node, const CvUnit* pUnit, const CvAStar* finder)
 {
@@ -1055,6 +1003,13 @@ void UpdateNodeCacheData(const CvAStarNode* node, const CvUnit* pUnit, const CvA
 		{
 			kToNodeCacheData.bIsVisibleEnemyUnit = pPlot->isVisibleEnemyUnit(pUnit);
 			kToNodeCacheData.bIsVisibleEnemyCombatUnit = pPlot->isVisibleEnemyDefender(pUnit);
+		}
+
+		//a tactical plan can move an enemy combat unit here
+		if (finder->HaveFlag(CvUnit::MOVEFLAG_SELECTIVE_ZOC) && PlannedEnemyOnPlot(finder->GetData(), pPlot))
+		{
+			kToNodeCacheData.bIsVisibleEnemyUnit = true;
+			kToNodeCacheData.bIsVisibleEnemyCombatUnit = true;
 		}
 
 		kToNodeCacheData.bIsVisibleNeutralCombatUnit = pPlot->isNeutralUnit(pUnit->getOwner(), true, true);
@@ -1498,7 +1453,7 @@ int PathCost(const CvAStarNode* parent, const CvAStarNode* node, const SPathFind
 		if (bCheckZOC)
 		{
 			if (finder->HaveFlag(CvUnit::MOVEFLAG_SELECTIVE_ZOC))
-				iMovementCost = CvUnitMovement::MovementCostSelectiveZOC(pUnit, pFromPlot, pToPlot, iStartMoves, iMaxMoves, kToNodeCacheData.plotMovementCostMultiplier, kToNodeCacheData.plotMovementCostAdder, data.plotsToIgnoreForZOC);
+				iMovementCost = CvUnitMovement::MovementCostSelectiveZOC(pUnit, pFromPlot, pToPlot, iStartMoves, iMaxMoves, kToNodeCacheData.plotMovementCostMultiplier, kToNodeCacheData.plotMovementCostAdder, data.plotsToIgnoreForZOC, &data.plannedEnemies);
 			else
 				iMovementCost = CvUnitMovement::MovementCost(pUnit, pFromPlot, pToPlot, iStartMoves, iMaxMoves, kToNodeCacheData.plotMovementCostMultiplier, kToNodeCacheData.plotMovementCostAdder);
 		}
@@ -1680,6 +1635,13 @@ int PathValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFin
 		if (!kToNodeCacheData.bIsVisibleEnemyCombatUnit && !kToNodeCacheData.bIsVisibleEnemyUnit && !kToNodeCacheData.bIsVisibleNeutralCombatUnit)
 		{
 			if (!canEnterTerritoryAndTerrain(pUnit, pToPlot, kToNodeCacheData.iMoveFlags) || (kToNodeCacheData.bIsNonEnemyCity && !pUnit->IsCivilianUnit()))
+				return FALSE;
+		}
+		else if (finder->HaveFlag(CvUnit::MOVEFLAG_SELECTIVE_ZOC) && PlannedEnemyOnPlot(finder->GetData(), pToPlot))
+		{
+			//the live plot is empty, so canMoveInto would refuse the attack. only a melee attack can end here
+			if (!(kToNodeCacheData.iMoveFlags & CvUnit::MOVEFLAG_ATTACK) || pUnit->isOutOfAttacks() || pUnit->IsCityAttackOnly() ||
+				!pUnit->isNativeDomain(pToPlot) || !canEnterTerritoryAndTerrain(pUnit, pToPlot, kToNodeCacheData.iMoveFlags))
 				return FALSE;
 		}
 		else
@@ -2570,7 +2532,7 @@ static int SeaWorkerUnitSafeValid(const CvAStarNode* parent, const CvAStarNode* 
 	return TRUE;
 }
 
-//the plot test of LandUnitSimpleValid, shared with GetPlotsInReachSimple
+//the plot test of LandUnitSimpleValid, shared with FillSimplePlotDistances
 static int LandUnitSimplePlotValid(CvPlot* pToPlot, const SPathFinderUserData& data, bool bNoEmbark)
 {
 	//can't go into the dark
@@ -2612,7 +2574,7 @@ int LandUnitSimpleValid(const CvAStarNode* parent, const CvAStarNode* node, cons
 	return LandUnitSimplePlotValid(pToPlot, data, finder->HaveFlag(CvUnit::MOVEFLAG_NO_EMBARK));
 }
 
-//the plot test of NavalUnitSimpleValid, shared with GetPlotsInReachSimple
+//the plot test of NavalUnitSimpleValid, shared with FillSimplePlotDistances
 static int NavalUnitSimplePlotValid(CvPlot* pToPlot, const SPathFinderUserData& data, bool bNoOcean)
 {
 	//can't go into the dark
@@ -2653,47 +2615,39 @@ int NavalUnitSimpleValid(const CvAStarNode* parent, const CvAStarNode* node, con
 }
 
 //	--------------------------------------------------------------------------------
-/// The same plots and records as GC.GetStepFinder().GetPlotsInReach(pStartPlot, data) for PT_LAND_UNIT_SIMPLE and
-/// PT_NAVAL_UNIT_SIMPLE without limits, found by a breadth-first search instead of the A* machinery.
-/// In the step finder these searches have no destination, so the heuristic is 0; the step cost is the constant
-/// PATH_BASE_COST (no cost function); the validity test reads only the plot (the parent is only tested for NULL);
-/// there are no extra children and every node can end the turn. Nodes are therefore expanded in order of their step
-/// count, a node's first link is already its shortest one, and each reached node ends with m_iTurns = its step count
-/// from the start over plots that pass the test, m_iMoves = 0 and m_iKnownCost = steps * PATH_BASE_COST. Here each
-/// plot is tested once, the records are the ones GetPlotsInReach builds from those values. Only the storage order
-/// differs (breadth-first instead of the closed-list order); lookups go through the index.
-ReachablePlots GetPlotsInReachSimple(const CvPlot* pStartPlot, const SPathFinderUserData& data)
+/// Both simple paths have constant step cost, no extra edges and plot-only validity.
+/// BFS discovers each plot at its shortest distance. Write directly to the land or
+/// sea column of the caller's INT_MAX-initialized table, including the start at zero.
+void FillSimplePlotDistances(const CvPlot* pStartPlot, const SPathFinderUserData& data, int iMaxSteps, vector<pair<int, int> >& distances)
 {
 	if (!pStartPlot)
-		return ReachablePlots();
+		return;
 
-	//anything else is left to the step finder
-	if ((data.ePath != PT_LAND_UNIT_SIMPLE && data.ePath != PT_NAVAL_UNIT_SIMPLE) ||
-		data.iMaxTurns != INT_MAX || data.iMaxNormalizedDistance != INT_MAX || data.iMinMovesLeft > 0)
-		return GC.GetStepFinder().GetPlotsInReach(pStartPlot, data);
-
+	ASSERT(data.ePath == PT_LAND_UNIT_SIMPLE || data.ePath == PT_NAVAL_UNIT_SIMPLE);
 	bool bNaval = (data.ePath == PT_NAVAL_UNIT_SIMPLE);
 	int iFlag = bNaval ? CvUnit::MOVEFLAG_NO_OCEAN : CvUnit::MOVEFLAG_NO_EMBARK;
 	bool bFlag = ((data.iFlags & iFlag) == iFlag); //CvAStar::HaveFlag on the configured data
-	int iNormalizedDistanceBase = SPath::getNormalizedDistanceBase();
 
 	CvMap& kMap = GC.getMap();
 	int iNumPlots = kMap.numPlots();
 	vector<unsigned char> vTouched(iNumPlots, 0);
-	vector<int> vSteps(iNumPlots, 0);
 	vector<int> vQueue;
-	vQueue.reserve(iNumPlots);
+	if (iMaxSteps == INT_MAX)
+		vQueue.reserve(iNumPlots);
 
-	ReachablePlots plots;
 	int iStart = pStartPlot->GetPlotIndex();
+	if (bNaval)
+		distances[iStart].second = 0;
+	else
+		distances[iStart].first = 0;
 	vTouched[iStart] = 1;
 	vQueue.push_back(iStart);
 	for (size_t iHead = 0; iHead < vQueue.size(); iHead++)
 	{
 		int iPlot = vQueue[iHead];
-		int iSteps = vSteps[iPlot];
-		int iKnownCost = iSteps * PATH_BASE_COST;
-		plots.insertNoIndex(SMovePlot(iPlot, iSteps, 0, (iKnownCost * iNormalizedDistanceBase) / PATH_BASE_COST + 1));
+		int iSteps = bNaval ? distances[iPlot].second : distances[iPlot].first;
+		if (iSteps >= iMaxSteps)
+			break; // the rest of the queue is at least this far away
 
 		CvPlot** aNeighbors = kMap.getNeighborsUnchecked(iPlot);
 		for (int i = 0; i < NUM_DIRECTION_TYPES; i++)
@@ -2711,14 +2665,14 @@ ReachablePlots GetPlotsInReachSimple(const CvPlot* pStartPlot, const SPathFinder
 			int bValid = bNaval ? NavalUnitSimplePlotValid(pNeighbor, data, bFlag) : LandUnitSimplePlotValid(pNeighbor, data, bFlag);
 			if (bValid)
 			{
-				vSteps[iNeighbor] = iSteps + 1;
+				if (bNaval)
+					distances[iNeighbor].second = iSteps + 1;
+				else
+					distances[iNeighbor].first = iSteps + 1;
 				vQueue.push_back(iNeighbor);
 			}
 		}
 	}
-
-	plots.createIndex();
-	return plots;
 }
 
 //	--------------------------------------------------------------------------------
@@ -3444,7 +3398,7 @@ int CvPathFinder::GetPathLengthInTurns(const CvPlot * pStartPlot, const CvPlot *
 
 //	--------------------------------------------------------------------------------
 /// get all plots which can be reached in a certain amount of turns
-ReachablePlots CvPathFinder::GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data)
+ReachablePlots CvPathFinder::GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data, bool bCreateIndex)
 {
 	//make sure we don't call this from dll and lua at the same time
 	bool bHadLock = gDLL->HasGameCoreLock();
@@ -3489,16 +3443,17 @@ ReachablePlots CvPathFinder::GetPlotsInReach(int iXstart, int iYstart, const SPa
 	if(!bHadLock)
 		gDLL->ReleaseGameCoreLock();
 
-	plots.createIndex();
+	if (bCreateIndex)
+		plots.createIndex();
 	return plots;
 }
 
-ReachablePlots CvPathFinder::GetPlotsInReach(const CvPlot * pStartPlot, const SPathFinderUserData & data)
+ReachablePlots CvPathFinder::GetPlotsInReach(const CvPlot * pStartPlot, const SPathFinderUserData & data, bool bCreateIndex)
 {
 	if (!pStartPlot)
 		return ReachablePlots();
 
-	return GetPlotsInReach(pStartPlot->getX(),pStartPlot->getY(),data);
+	return GetPlotsInReach(pStartPlot->getX(),pStartPlot->getY(),data,bCreateIndex);
 }
 
 map<int,SPath> CvPathFinder::GetMultiplePaths(const CvPlot* pStartPlot, vector<CvPlot*> vDestPlots, const SPathFinderUserData& data)
@@ -3579,61 +3534,6 @@ map<int,SPath> CvPathFinder::GetMultiplePaths(const CvPlot* pStartPlot, vector<C
 	return result;
 }
 
-//	--------------------------------------------------------------------------------
-/// Get the plot X from the end of the step path
-CvPlot* PathHelpers::GetXPlotsFromEnd(const SPath& path, int iPlotsFromEnd, bool bLeaveEnemyTerritory)
-{
-	CvPlot* currentPlot = NULL;
-	PlayerTypes eEnemy = path.sConfig.eEnemy;
-
-	int iPathLen = path.vPlots.size();
-	int iIndex = iPathLen-iPlotsFromEnd;
-	while (iIndex>=0)
-	{
-		currentPlot = path.get(iIndex);
-	
-		// Was an enemy specified and we don't want this plot to be in enemy territory?
-		if (bLeaveEnemyTerritory && eEnemy != NO_PLAYER && currentPlot->getOwner() == eEnemy)
-			iIndex--;
-		else
-			break;
-	}
-
-	return currentPlot;
-}
-
-//	--------------------------------------------------------------------------------
-int PathHelpers::CountPlotsOwnedByXInPath(const SPath& path, PlayerTypes ePlayer)
-{
-	int iCount = 0;
-	for (int i=0; i<path.length(); i++)
-	{
-		CvPlot* currentPlot = path.get(i);
-
-		// Check and see if this plot has the right owner
-		if(currentPlot->getOwner() == ePlayer)
-			iCount++;
-	}
-
-	return iCount;
-}
-
-
-//	--------------------------------------------------------------------------------
-int PathHelpers::CountPlotsOwnedAnyoneInPath(const SPath& path, PlayerTypes eExceptPlayer)
-{
-	int iCount = 0;
-	for (int i=0; i<path.length(); i++)
-	{
-		CvPlot* currentPlot = path.get(i);
-
-		// Check and see if this plot has an owner that isn't us.
-		if(currentPlot->getOwner() != eExceptPlayer && currentPlot->getOwner() != NO_PLAYER)
-			iCount++;
-	}
-
-	return iCount;
-}
 
 //	--------------------------------------------------------------------------------
 /// Retrieve first node of path

@@ -21154,7 +21154,16 @@ int CvPlayer::GetGreatWorksTourismModifierGlobal() const
 /// Extra yield from building
 void CvPlayer::ChangeGreatWorksTourismModifierGlobal(int iChange)
 {
-	m_iGreatWorksTourismModifierGlobal += iChange;
+	if (iChange != 0)
+	{
+		m_iGreatWorksTourismModifierGlobal += iChange;
+
+		int iLoop = 0;
+		for (CvCity* pLoopCity = firstCity(&iLoop); pLoopCity != NULL; pLoopCity = nextCity(&iLoop))
+		{
+			pLoopCity->ResetGreatWorkYieldCache();
+		}
+	}
 }
 
 /// Are we in bad shape to start a war?
@@ -47596,7 +47605,14 @@ int CvPlayer::GetPlotDanger(const CvPlot& pPlot, const CvUnit* pUnit, const SUni
 	return m_pDangerPlots->GetDanger(pPlot, pUnit, unitDamageDealt, iExtraDamage, iAirAction, pCache);
 }
 
-int CvPlayer::GetPlotDanger(const CvCity* pCity, const CvUnit* pPretendGarrison, const SUnitIDValueContainer& unitDamageDealt)
+int CvPlayer::GetPlannedPlotDanger(const CvPlot& pPlot, const CvUnit* pUnit, const CvTacticalPosition& plan, int iExtraDamage, CDangerCache& cache)
+{
+	UpdateDangerPlotsIfDirty();
+
+	return m_pDangerPlots->GetPlannedDanger(pPlot, pUnit, plan, iExtraDamage, cache, &cache);
+}
+
+int CvPlayer::GetPlotDanger(const CvCity* pCity,const CvUnit* pPretendGarrison, const SUnitIDValueContainer& unitDamageDealt)
 {
 	UpdateDangerPlotsIfDirty();
 
@@ -47892,6 +47908,26 @@ void CvPlayer::RemoveAreaEffectUnit(int iIndex)
 	m_areaEffectUnitInfos.pop_back();
 }
 
+// One provider's value at a plot distance; a sapper gives half at the edge of its range.
+int SAreaEffectUnitInfo::GetModifierAt(AreaEffectType eType, int iPlotDistance) const
+{
+	switch (eType)
+	{
+		case AE_GREAT_GENERAL:
+			return iPlotDistance <= iLeadershipRange ? iLeadershipModifier : MIN_INT;
+
+		case AE_SAPPER:
+			if (iPlotDistance < iSapperRange)
+				return iSapperModifier;
+			return iPlotDistance == iSapperRange ? iSapperModifier / 2 : MIN_INT;
+
+		case AE_PASSIVE_HEAL:
+			return iPlotDistance <= iHealRange ? iHealValue : MIN_INT;
+	}
+
+	return MIN_INT;
+}
+
 int CvPlayer::GetAreaEffectModifier(AreaEffectType eType, DomainTypes eDomain, const CvPlot* pTestPlot, const CvUnit* pIgnoreThisUnit) const
 {
 	if (!pTestPlot)
@@ -47913,34 +47949,8 @@ int CvPlayer::GetAreaEffectModifier(AreaEffectType eType, DomainTypes eDomain, c
 		if (iIgnoredID == it->iUnitID)
 			continue;
 
-		int iPlotDistance = plotDistance(iX, iY, it->iX, it->iY);
-		switch (eType)
-		{
-			case AE_GREAT_GENERAL:
-				if (iPlotDistance <= it->iLeadershipRange)
-				{
-					iResult = max<int>(iResult, it->iLeadershipModifier);
-				}
-				break;
-
-			case AE_SAPPER:
-				if (iPlotDistance < it->iSapperRange)
-				{
-					iResult = max<int>(iResult, it->iSapperModifier);
-				}
-				else if (iPlotDistance == it->iSapperRange)
-				{
-					iResult = max<int>(iResult, it->iSapperModifier / 2);
-				}
-				break;
-
-			case AE_PASSIVE_HEAL:
-				if (iPlotDistance <= it->iHealRange)
-				{
-					iResult = max<int>(iResult, it->iHealValue);
-				}
-				break;
-		}
+		// An effect out of range returns MIN_INT, so the maximum leaves it out.
+		iResult = max<int>(iResult, it->GetModifierAt(eType, plotDistance(iX, iY, it->iX, it->iY)));
 	}
 
 	return (iResult == MIN_INT ? 0 : iResult);

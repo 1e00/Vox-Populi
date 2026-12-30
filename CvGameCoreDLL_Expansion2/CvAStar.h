@@ -70,9 +70,6 @@ public:
 	// Generates a path
 	bool FindPathWithCurrentConfiguration(int iXstart, int iYstart, int iXdest, int iYdest);
 
-	// Verifies if the given path is still valid
-	bool VerifyPath(const SPath& path);
-
 	// Get the result
 	SPath GetCurrentPath(TurnCountMode eMode) const;
 
@@ -302,8 +299,9 @@ public:
 	virtual int GetPathLengthInPlots(const CvPlot* pStartPlot, const CvPlot* pEndPlot, const SPathFinderUserData& data);
 	virtual int GetPathLengthInTurns(int iXstart, int iYstart, int iXdest, int iYdest, const SPathFinderUserData& data);
 	virtual int GetPathLengthInTurns(const CvPlot* pStartPlot, const CvPlot* pEndPlot, const SPathFinderUserData& data);
-	virtual ReachablePlots GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data);
-	virtual ReachablePlots GetPlotsInReach(const CvPlot* pStartPlot, const SPathFinderUserData& data);
+	// Iteration-only callers can skip the sorted lookup. Call createIndex() before find() on such results.
+	virtual ReachablePlots GetPlotsInReach(int iXstart, int iYstart, const SPathFinderUserData& data, bool bCreateIndex = true);
+	virtual ReachablePlots GetPlotsInReach(const CvPlot* pStartPlot, const SPathFinderUserData& data, bool bCreateIndex = true);
 	virtual map<int,SPath> GetMultiplePaths(const CvPlot* pStartPlot, vector<CvPlot*> vDestPlots, const SPathFinderUserData& data);
 	virtual bool DestinationReached(int iToX, int iToY) const;
 };
@@ -389,7 +387,7 @@ int StepValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFin
 int StepValidAnyArea(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder);
 int StepValidWide(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder);
 int StepCost(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, CvAStar* finder);
-ReachablePlots GetPlotsInReachSimple(const CvPlot* pStartPlot, const SPathFinderUserData& data);
+void FillSimplePlotDistances(const CvPlot* pStartPlot, const SPathFinderUserData& data, int iMaxSteps, vector<pair<int, int> >& distances);
 
 int CityConnectionLandValid(const CvAStarNode* parent, const CvAStarNode* node, const SPathFinderUserData& data, const CvAStar* finder);
 int CityConnectionGetExtraChildren(const CvAStarNode* node, const CvAStar* finder, vector<pair<int,int>>& out);
@@ -432,9 +430,6 @@ bool IsPlotConnectedToPlot(PlayerTypes ePlayer, CvPlot* pFromPlot, CvPlot* pToPl
 
 namespace PathHelpers
 {
-	CvPlot* GetXPlotsFromEnd(const SPath& path, int iPlotsFromEnd, bool bLeaveEnemyTerritory);
-	int CountPlotsOwnedByXInPath(const SPath& path, PlayerTypes ePlayer);
-	int CountPlotsOwnedAnyoneInPath(const SPath& path, PlayerTypes eExceptPlayer);
 	CvPlot* GetPathFirstPlot(const SPath& path);
 	CvPlot* GetPathEndFirstTurnPlot(const SPath& path);
 	int GetUITurnNumber(const CvUnit* pUnit, const SPathNode& node);

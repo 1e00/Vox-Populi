@@ -3417,9 +3417,10 @@ bool CvTacticalAI::PositionUnitsAroundTarget(const vector<CvUnit*>& vUnitsIn, Cv
 	vector<CvUnit*> farout;
 	bool bHaveNavalEscort = false;
 
-	// Only the radius check below uses this post-simulation map.
+	// Keep the fallback target even when every unit has already moved.
 	if (bTactSimSuccess)
-		TacticalAIHelpers::UpdatePlotDistanceToTarget(m_pPlayer->GetID(), pTarget, TACTICAL_COMBAT_MAX_TARGET_DISTANCE);
+		gTargetPlot = pTarget;
+	bool bNeedDistances = bTactSimSuccess;
 
 	for (vector<CvUnit*>::const_iterator it = vUnits.begin(); it != vUnits.end(); ++it)
 	{
@@ -3431,7 +3432,14 @@ bool CvTacticalAI::PositionUnitsAroundTarget(const vector<CvUnit*>& vUnitsIn, Cv
 
 		if (pUnit->TurnProcessed())
 			continue;
-		
+
+		// Only the first unprocessed unit needs to trigger the two distance searches.
+		if (bNeedDistances)
+		{
+			TacticalAIHelpers::UpdatePlotDistanceToTarget(m_pPlayer->GetID(), pTarget, TACTICAL_COMBAT_MAX_TARGET_DISTANCE);
+			bNeedDistances = false;
+		}
+
 		if (bTactSimSuccess && TacticalAIHelpers::GetPlotDistanceToTarget(pUnit->plot()->GetPlotIndex(), pUnit->getDomainType()) <= TACTICAL_COMBAT_MAX_TARGET_DISTANCE)
 			continue; //do not end the turn ... we may want to shuffle them around later
 
